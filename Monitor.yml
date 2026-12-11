@@ -1,0 +1,58 @@
+name: Gold Intelligence Monitor
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = send a test message, monitor = check news now, daily = send daily report"
+        type: choice
+        options: [test, monitor, daily]
+        default: test
+  schedule:
+    # Every 15 minutes. GitHub may delay scheduled runs when it is busy.
+    - cron: "*/15 * * * *"
+    # Daily report at 02:00 UTC = 07:00 Pakistan time (UTC+5, no daylight saving).
+    - cron: "0 2 * * *"
+
+permissions:
+  contents: write
+
+# One run at a time, so two runs never fight over data/state.json.
+concurrency:
+  group: gold-intelligence
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Run
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
+          WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
+          WHATSAPP_TO: ${{ secrets.WHATSAPP_TO }}
+        run: |
+          MODE="${{ inputs.mode }}"
+          if [ "${{ github.event.schedule }}" = "0 2 * * *" ]; then MODE=daily; fi
+          if [ -z "$MODE" ]; then MODE=monitor; fi
+          python app.py --mode "$MODE"
+      - name: Save state and event log
+        run: |
+          git config user.name "square-trader-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/
+          if ! git diff --cached --quiet; then
+            git commit -m "Update gold intelligence state"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push
+          fi
